@@ -1,0 +1,29 @@
+# ===== Chaoxing homework automation v2 dependencies =====
+# NOTE: keep this file pure ASCII (or UTF-8 with BOM)!
+# pip decodes requirements files with BOM -> locale encoding (GBK on zh-CN
+# Windows); plain UTF-8 Chinese comments crash it. See tests/test_launcher_encoding.py.
+
+# Browser automation
+playwright>=1.40
+
+# GUI + system tray
+PySide6>=6.5
+
+# Windows native notifications
+windows-toasts>=1.0
+
+# OpenAI-protocol LLM client
+openai>=1.0
+httpx>=0.25
+
+# Config file
+pyyaml>=6.0
+
+# Image processing (paper/handwriting homework)
+Pillow>=10.0
+
+# Encoding detection helper
+chardet>=5.0
+
+# Legacy Office (.doc/.ppt) OLE parsing
+olefile>=0.46

@@ -1,0 +1,99 @@
+# -*- coding: utf-8 -*-
+# 实验 7：Socket Programming（套接字编程）
+# 手册：计算机网络实验手册（含实验报告模板）.docx → "实验七 Socket Programming"
+id: socket
+name: Socket 编程
+order: 7
+course: 计算机网络
+objective: 掌握 socket 编程与简单的客户端/服务器交互（教材 §6.1）
+textbook: "§6.1"
+source: "计算机网络实验手册（含实验报告模板）.docx#实验七 Socket Programming"
+environment: code
+
+match:
+  strong: [socket, 套接字, 'client\s*/?\s*server', 客户端.*服务器, 编程实验, 'server\s*\.c']
+  weak: [编程, 代码, c\s*语言, 网络编程, 实验七]
+  weak_min: 1
+  exclude: [抓包, wireshark, tshark, 三次握手分析]
+  priority: 26
+
+requires:
+  - {tool: gcc, hint: "需要 C 编译器：Windows 装 MinGW-w64，Linux/Mac 装 gcc/clang"}
+
+targets:
+  - {key: port, label: 服务器监听端口, default: "7701"}
+  - {key: msg_size, label: 测试用长消息大小(字节), default: "20480"}
+
+# code 类实验：由 executors/code.py 按 code 段生成源码 → 编译 → 本地自测
+code:
+  language: c
+  files: [server.c, client.c, Makefile]
+  build: "make"                 # 或 gcc 直接编译
+  build_fallback:
+    - "gcc -o server server.c -lws2_32"
+    - "gcc -o client client.c -lws2_32"
+  # 自测：起 server → 用 client 发 20KB → 校验 server 收到
+  self_test:
+    - {kind: start_server, args: ["{port}"]}
+    - {kind: run_client, args: ["127.0.0.1", "{port}"], input_size: "{msg_size}"}
+    - {kind: expect_output, contains: "OK"}
+    - {kind: stop_server}
+  requirements_check:
+    - "两个可执行文件：server 与 client"
+    - "server 第一个参数是监听端口；bind 失败须在 stderr 报错并退出"
+    - "client 第一个参数是主机名、第二个是端口"
+    - "支持至少 20KB 的长消息（用管道重定向 stdin/stdout 测试）"
+    - "支持至少 5 个并发客户端（可顺序服务）"
+    - "消息以两次回车结束；该控制序列不得被传输"
+    - "若 stdin 读到 EOF 仍未见到控制序列，仍应发送消息并退出"
+    - "server 只把收到的文本打到 stdout，不打印其它调试信息"
+    - "非法参数时给出恰当错误并终止"
+
+evidence:
+  - id: build_log
+    kind: text
+    caption: "编译输出（含可执行文件生成）"
+    proves: "代码可编译通过"
+  - id: self_test_log
+    kind: text
+    caption: "本地自测：20KB 长消息 + 多客户端"
+    proves: "满足手册的功能要求"
+
+facts:
+  - key: build_ok
+    label: "编译是否成功"
+    extract: {kind: computed, op: code_build_ok}
+  - key: selftest_result
+    label: "自测结果（各用例）"
+    extract: {kind: computed, op: code_selftest}
+  - key: deliverables_code
+    label: "交付源码文件"
+    extract: {kind: computed, op: code_files}
+
+questions:
+  - id: q_socket_build
+    text: "编译并运行 server/client，说明如何满足手册的功能要求。"
+    answer: {kind: fact, fact: selftest_result}
+  - id: q_socket_test
+    text: "用长消息（≥20KB）与多客户端（≥5）测试，结果如何？"
+    answer: {kind: fact, fact: selftest_result}
+  - id: q_socket_design
+    text: "说明 client/server 的关键实现（socket/bind/listen/accept/connect/send/recv 的调用顺序）。"
+    answer:
+      kind: static
+      value: >-
+        server：socket() → bind(监听端口) → listen() → accept() → recv() 循环打印 → close；
+        bind 失败在 stderr 报错并退出。
+        client：gethostbyname()/getaddrinfo() 解析主机 → socket() → connect() →
+        从 stdin 读文本 → 遇两次回车（或 EOF）结束 → send() → close。
+        两次回车是结束标志，不发送给服务器。
+
+deliverables:
+  - {kind: code, title: "server.c / client.c / Makefile", stage: ""}
+  - {kind: questions, title: "Socket 编程问题作答"}
+
+report:
+  sections: ["实验目的", "实验内容与实验步骤", "实验环境", "实验过程与分析", "实验结果总结", "附录"]
+  emphasis: >
+    给出完整源码与关键调用序列说明；报告必须包含编译输出与自测结果（长消息 20KB、5 个并发客户端）；
+    讨论手册提到的加分项（支持双工通信）；说明错误处理（bind 失败、非法参数）。

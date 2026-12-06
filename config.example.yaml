@@ -1,0 +1,160 @@
+# 配置模板：复制为 config.yaml 后填自己的账号与密钥。
+# 真正的 config.yaml 已被 .gitignore 忽略——它含明文凭据，不要提交。
+# 密钥建议用 llm.fallback[].api_key_env 指向环境变量，而不是直接填写。
+account:
+  login_mode: semi
+  username: ''
+  password: ''
+  save_session: true
+browser:
+  headless: true
+  slow_mo: 0
+  keep_browser: true
+llm:
+  base_url: https://your-llm-gateway.example/v1
+  api_key: ''
+  model: your-model
+  temperature: 0.7
+  timeout: 60
+  prompt_style: student
+  fallback:
+  - name: DeepSeek
+    base_url: https://api.deepseek.com
+    model: deepseek-chat
+    api_key_env: DEEPSEEK_API_KEY
+    timeout: 60
+humanize:
+  target_accuracy: 1.0
+  choice_wrong_rate: 0.0
+  choice_accuracy: 1.0
+  choice_random_when_unsure: false
+  fill_allow_omit: true
+  fill_style: student
+  action_delay_ms:
+  - 300
+  - 1200
+  answer_delay_ms:
+  - 800
+  - 2500
+  unsure_threshold: 0.4
+reminder:
+  enable: true
+  rules:
+  - name: 截止前提醒
+    within_hours: 24
+    notify_hours:
+    - 24.0
+    - 6.0
+    - 1.0
+  - name: 新任务出现
+    on_new: true
+  quiet_hours:
+  - 23
+  - 7
+  check_interval_min: 60
+  notify_new_tasks: true
+classification:
+  type_hints:
+    choice:
+    - 选择
+    - 单选
+    - 多选
+    - 自测
+    fill:
+    - 填空
+    judge:
+    - 判断
+    upload:
+    - 上传
+    - 照片
+    - 纸质
+    - 图片
+    - 拍照
+    lab_report:
+    - 实验
+    - 报告
+    - lab
+    - 实验报告
+    subjective:
+    - 简答
+    - 论述
+    - 主观
+    - 作文
+    exam:
+    - 考试
+    - 测验
+    - 期末
+    - 期中
+solver:
+  auto_submit: false
+  skip_on_uncertain: true
+  retry_unanswered: true
+  recheck: true
+  review_before_submit: true
+status_watch:
+  enabled: true
+  confirm_steps: 30,120,300,900
+  deadline_hours: 24
+  interval_minutes: 15
+  full_scan_minutes: 120
+  max_pages_per_round: 3
+  quiet_hours: 23,7
+startup:
+  auto_scan: true
+selectors:
+  login_user: 'input[placeholder*=''手机号''], input[name*=''phone''], input[placeholder*=''学号''],
+    #phone, input[type=text]'
+  login_pwd: 'input[placeholder*=''密码''], input[name*=''pwd''], input[type=password],
+    #pwd'
+  login_btn: text=登录
+  course_link: a
+  course_url_match: courseId=
+  course_url_match_alt: entercoursenewfy
+  work_item: '[data*=''workId''], [data*=''work/task''], [onclick*=''goTask''], [data*=''goTask'']'
+  work_match: workId=
+  exam_item: '[data*=''examId''], [data*=''exam''], [onclick*=''exam''], a[href*=''exam'']'
+  exam_match: exam
+  question_block: div.questionLi, div.singleQuesId
+  question_option: li, .option, [class*='option']
+storage:
+  db_path: data/app.db
+  generated_dir: data/generated
+  downloads_dir: data/downloads
+  log_file: logs/app.log
+ssh:
+  host: ''
+  port: 22
+  user: ''
+  auth: key
+  password: ''
+  key_filename: ''
+  timeout: 15
+  lab_command: ''
+plugins: {}
+# 提交文件（拖入报告/上传文档）的本地预检
+submit:
+  max_file_mb: 50
+# 截止前自动提交：作业快截止且一点没做时自动完成并提交（仅在线题）
+rescue:
+  enabled: false              # 公开版默认关闭；确认理解风险后再开启
+  lead_minutes: 10
+  check_interval_s: 30
+  types: [choice, fill, judge, subjective, mixed]
+  include_exams: false
+  skip_if_resource_hint: true
+  notify_when_skipped: true
+  dry_run: true                # 只提醒、不提交（建议先观察一段时间的触发时机）
+  max_attempts: 2              # 硬失败（登录/网络/浏览器）可重试一次；1=不重试
+  retry_delay_s: 60            # 失败后至少等这么久再重试
+  max_data_age_minutes: 180    # 本地任务表超过这么久没全量扫描 → 不兜底
+  min_lead_seconds: 90         # 剩余不足 90 秒才开始 → 放弃
+  require_llm: true            # 大模型未配置就不开工
+  execution_timeout_s: 600     # 单次兜底最长跑多久（到点取消）
+  force_full_accuracy: true    # 兜底时忽略"整卷目标正确率"的故意改错
+ui:
+  double_click: detail
+  tray_hint_done: true
+extractor:
+  max_bytes: 8388608
+  max_pages: 40
+  max_seconds: 60

@@ -1,0 +1,143 @@
+# -*- coding: utf-8 -*-
+# 实验 4：ARP（地址解析协议）
+# 手册：计算机网络实验手册（含实验报告模板）.docx → "ARP"
+id: arp
+name: ARP 地址解析
+order: 4
+course: 计算机网络
+objective: 观察 ARP 如何把 IP 地址解析为以太网地址（教材 §5.6.4）
+textbook: "§5.6.4"
+source: "计算机网络实验手册（含实验报告模板）.docx#ARP"
+environment: local
+
+match:
+  strong: [arp, 地址解析, 地址解析协议, mac\s*与\s*ip, 网关\s*mac]
+  weak: [抓包, wireshark, 缓存, 网关, 广播, ping]
+  weak_min: 1
+  exclude: [以太网帧, ethernet\s*frame, ipv4, udp, dns, socket]
+  priority: 25
+
+requires:
+  - {tool: tshark, hint: "安装 Wireshark（安装时勾选 TShark）：https://www.wireshark.org/download.html"}
+  - {tool: arp, hint: "arp 为系统自带命令（Windows/Linux/Mac 均有）"}
+
+targets:
+  - {key: remote_host, label: 触发 ARP 的目标主机, default: www.bing.com}
+
+collect:
+  # 先用命令读出本机 MAC 与网关 IP（手册 Step 1 的前两步）
+  - id: netinfo
+    caption: "读取本机网卡 MAC 与默认网关 IP"
+    duration: 10
+    trigger: {kind: command, cmd: "ipconfig /all"}
+
+  # 清 ARP 缓存后抓包（手册 Step 1 的关键一步：让电脑重新 ARP）
+  - id: arp_trace
+    caption: "清空 ARP 缓存后触发的 ARP 请求/应答"
+    capture_filter: "arp"
+    duration: 30
+    packet_limit: 200
+    trigger: {kind: command, cmd: "arp -d *", optional: true}
+    post_trigger: {kind: command, cmd: "ping -n 2 {remote_host}"}
+
+evidence:
+  - id: arp_list
+    from: arp_trace
+    display_filter: "arp"
+    caption: "ARP 包列表：可见 Who has / is at 两类报文"
+    proves: "ARP 请求与应答的成对出现"
+  - id: arp_request
+    from: arp_trace
+    display_filter: "arp.opcode==1"
+    caption: "ARP 请求：Who has <网关IP>？目标 MAC 填 00:00:00:00:00:00"
+    proves: "请求中未知目标 MAC 的填充值"
+  - id: arp_reply
+    from: arp_trace
+    display_filter: "arp.opcode==2"
+    caption: "ARP 应答：<网关IP> is at <MAC>，四元组全部填写"
+    proves: "应答如何回答请求"
+  - id: netinfo_out
+    from: netinfo
+    kind: text
+    caption: "ipconfig /all 输出：本机 MAC、IP、默认网关"
+    proves: "实验环境参数"
+
+facts:
+  - key: my_mac
+    label: "本机以太网地址"
+    from: netinfo
+    extract: {kind: computed, op: my_mac}
+  - key: gateway_ip
+    label: "默认网关 IP"
+    from: netinfo
+    extract: {kind: computed, op: default_gateway}
+  - key: my_ip
+    label: "本机 IP"
+    from: netinfo
+    extract: {kind: computed, op: my_ip}
+  - key: arp_opcode_req
+    label: "ARP 请求的 opcode"
+    from: arp_trace
+    extract: {kind: field, field: arp.opcode, filter: "arp.opcode==1", pick: most_common}
+  - key: arp_opcode_rep
+    label: "ARP 应答的 opcode"
+    from: arp_trace
+    extract: {kind: field, field: arp.opcode, filter: "arp.opcode==2", pick: most_common}
+  - key: arp_header_len
+    label: "ARP 报文长度（字节）"
+    from: arp_trace
+    extract: {kind: computed, op: arp_header_len}
+  - key: unknown_mac_fill
+    label: "请求中未知目标 MAC 的填充值"
+    from: arp_trace
+    extract: {kind: field, field: arp.dst.hw_mac, filter: "arp.opcode==1", pick: most_common}
+  - key: arp_eth_type
+    label: "以太网 Type 值表示 ARP"
+    from: arp_trace
+    extract: {kind: field, field: eth.type, filter: "arp", pick: most_common}
+  - key: reply_is_broadcast
+    label: "ARP 应答是否广播"
+    from: arp_trace
+    extract: {kind: computed, op: arp_reply_broadcast}
+  - key: arp_exchange
+    label: "抓到的请求→应答四元组（MAC/IP）"
+    from: arp_trace
+    extract: {kind: computed, op: arp_exchange}
+
+questions:
+  - id: q_arp_drawing
+    text: "画出本机与默认网关之间 ARP 请求与应答的交互图，标出每个包的 sender/target MAC 与 IP，并圈出所求的以太网地址。"
+    answer: {kind: fact, fact: arp_exchange}
+  - id: q_opcode
+    text: "ARP 请求用什么 opcode？应答用什么 opcode？"
+    answer: {kind: computed, op: pair_opcodes, facts: [arp_opcode_req, arp_opcode_rep]}
+  - id: q_header_size
+    text: "ARP 请求的头部有多大？应答呢？"
+    answer:
+      kind: static
+      value: >-
+        ARP 报文固定 28 字节（以太网+IPv4 场景下：硬件类型 2 + 协议类型 2 +
+        硬件长度 1 + 协议长度 1 + opcode 2 + sender MAC 6 + sender IP 4 +
+        target MAC 6 + target IP 4）。请求与应答大小相同，只是字段填充不同。
+  - id: q_unknown_mac
+    text: "请求里未知的目标 MAC 地址填的是什么值？"
+    answer: {kind: fact, fact: unknown_mac_fill}
+  - id: q_eth_type_arp
+    text: "以太网 Type 字段用什么值表示上层是 ARP？"
+    answer: {kind: fact, fact: arp_eth_type,
+             prefix: "以太网 Type = ", suffix: "（0x0806）表示上层是 ARP。"}
+  - id: q_reply_broadcast
+    text: "ARP 应答是像请求那样广播，还是单播？"
+    answer: {kind: fact, fact: reply_is_broadcast}
+
+deliverables:
+  - {kind: figure, title: "ARP 请求/应答交互图", builder: arp_exchange, stage: arp_trace}
+  - {kind: figure, title: "网络拓扑（本机—网关—Internet）", builder: topo, stage: arp_trace}
+  - {kind: questions, title: "ARP 问题作答"}
+
+report:
+  sections: ["实验目的", "实验内容与实验步骤", "实验环境", "实验过程与分析", "实验结果总结", "附录"]
+  emphasis: >
+    结合真实抓到的 ARP 请求/应答解释四元组（sender MAC/IP、target MAC/IP）如何被填充；
+    说明请求为何广播、应答为何单播；强调 ARP 是连接以太网与 IP 的「胶水协议」；
+    可补充讨论 Gratuitous ARP 与 ARP 缓存机制。

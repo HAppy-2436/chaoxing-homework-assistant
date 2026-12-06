@@ -1,0 +1,158 @@
+# -*- coding: utf-8 -*-
+# 实验 3：IPV4（IP 协议）
+# 手册：计算机网络实验手册（含实验报告模板）.docx → "IPV4"
+id: ipv4
+name: IPv4 协议分析
+order: 3
+course: 计算机网络
+objective: 学习 IP 协议的细节（教材 §5.6.1~§5.6.3）
+textbook: "§5.6.1 ~ §5.6.3"
+source: "计算机网络实验手册（含实验报告模板）.docx#IPV4"
+environment: local
+
+match:
+  strong: [ipv4, 'ip\s*协议', 'ip\s*包', 'ip\s*数据报', 网际协议, ttl, 校验和]
+  weak: [抓包, wireshark, ping, tracert, traceroute, 路径, 分片]
+  weak_min: 1
+  exclude: [arp, 地址解析, udp, dns, socket, 拥塞, 以太网帧]
+  priority: 18
+
+requires:
+  - {tool: tshark, hint: "安装 Wireshark（安装时勾选 TShark）：https://www.wireshark.org/download.html"}
+  - {tool: tracert, hint: "Windows 自带 tracert；Linux/Mac 为 traceroute"}
+
+targets:
+  - {key: remote_host, label: 远端服务器, default: www.baidu.com}
+  - {key: remote_url, label: 抓包用的网页地址, default: "http://www.baidu.com"}
+
+collect:
+  - id: http_trace
+    caption: "抓取一次网页下载的 IP 包"
+    capture_filter: "tcp port 80"
+    duration: 20
+    packet_limit: 300
+    trigger: {kind: http, cmd: "curl -s -m 8 -o NUL --noproxy \"*\" {remote_url}"}
+  - id: traceroute
+    caption: "到远端服务器的路由路径（tracert）"
+    duration: 60
+    trigger: {kind: command, cmd: "tracert -d -h 20 -w 1200 {remote_host}",
+              alt_cmd: "traceroute -n -m 20 {remote_host}"}
+
+evidence:
+  - id: ip_list
+    from: http_trace
+    display_filter: "ip"
+    caption: "IP 包列表：可见源/目的 IP"
+    proves: "端到端寻址是 IP 层的职责"
+  - id: ip_detail
+    from: http_trace
+    display_filter: "ip"
+    caption: "展开 IP 头：Version / IHL / Total Length / ID / Flags / TTL / Protocol / Checksum"
+    proves: "IP 头各字段的真实值"
+  - id: ttl_view
+    from: http_trace
+    display_filter: "ip.ttl < 64"
+    caption: "被路由器转发过的包（TTL 递减，可推断跳数）"
+    proves: "TTL 的作用与初值"
+  - id: traceroute_out
+    from: traceroute
+    kind: text
+    caption: "tracert 输出：逐跳路由器 IP 与往返时延"
+    proves: "Internet 路径由多个路由器组成"
+
+facts:
+  - key: my_ip
+    label: "本机 IP 地址"
+    from: http_trace
+    extract: {kind: field, field: ip.src, filter: "ip && ip.ttl==128", pick: most_common}
+  - key: remote_ip
+    label: "远端服务器 IP 地址"
+    from: http_trace
+    extract: {kind: field, field: ip.dst, filter: "ip && ip.ttl==128", pick: most_common}
+  - key: ip_hdr_len
+    label: "IP 头字节数（IHL）"
+    from: http_trace
+    extract: {kind: field, field: ip.hdr_len, filter: "ip", pick: most_common}
+  - key: ip_version
+    label: "IP 版本号"
+    from: http_trace
+    extract: {kind: field, field: ip.version, filter: "ip", pick: most_common}
+  - key: ttl_initial
+    label: "本机发包的 TTL 初值"
+    from: http_trace
+    extract: {kind: field, field: ip.ttl, filter: "ip && ip.ttl==128", pick: most_common}
+  - key: total_len_sample
+    label: "Total Length 典型值"
+    from: http_trace
+    extract: {kind: field, field: ip.len, filter: "ip", pick: most_common}
+  - key: frag_flags
+    label: "分片标志（Flags + Fragment offset）"
+    from: http_trace
+    extract: {kind: field, field: ip.flags, filter: "ip", pick: most_common}
+  - key: checksum_packet
+    label: "校验和验证用的包（帧号 / IP 头字节 / 逐字求和）"
+    from: http_trace
+    extract: {kind: computed, op: checksum_walkthrough}
+  - key: traceroute_hops
+    label: "路由跳数与各跳 IP"
+    from: traceroute
+    extract: {kind: computed, op: parse_traceroute}
+  - key: path_orgs
+    label: "路径上各跳所属组织（按域名推断）"
+    from: traceroute
+    extract: {kind: computed, op: path_orgs}
+
+questions:
+  - id: q_ip_struct
+    text: "画出 IP 包结构图，标出 IP 头各字段的位置与字节数。"
+    answer: {kind: fact, fact: ip_hdr_len}
+  - id: q_addrs
+    text: "你的计算机和远端服务器的 IP 地址分别是什么？"
+    answer: {kind: computed, op: pair_addrs, facts: [my_ip, remote_ip]}
+  - id: q_total_len
+    text: "Total Length 字段包含 IP 头加 IP 载荷，还是仅 IP 载荷？"
+    answer: {kind: static,
+             value: "包含 IP 头 + IP 载荷（即整个 IP 数据报），不含下层以太网头与尾部。"}
+  - id: q_id_field
+    text: "Identification 字段在不同包之间如何变化？同一条 TCP 连接里相同吗？双向相同吗？"
+    answer:
+      kind: static
+      value: >-
+        每个包通常递增 1（本机实现如此），因此互不相同；双向各自独立编号，
+        所以同一连接的两个方向不相同。它的用途是分片重组时标识同属一个原始数据报。
+  - id: q_ttl
+    text: "从你的计算机发出的包，TTL 初值是多少？是最大值还是更小的值？"
+    answer: {kind: fact, fact: ttl_initial,
+             prefix: "本机发出的包 TTL 初值为 ", suffix: "（最大值 255，这是该操作系统的默认值）。"}
+  - id: q_frag
+    text: "如何从包里看出它没有被分片？"
+    answer: {kind: fact, fact: frag_flags,
+             prefix: "看 Flags 的 MF 位与 Fragment offset：本机抓到的 Flags=",
+             suffix: "（MF=0 且 offset=0 表示未被分片）。"}
+  - id: q_hdr_len_encode
+    text: "IP 头长度是多少？它在头长度字段里如何编码？"
+    answer:
+      kind: static
+      value: >-
+        通常为 20 字节（无选项时）。IHL 字段只有 4 位，
+        存放的是「32 位字的个数」，所以 20 字节编码为 5；
+        该 4 位与 Version 的 4 位共用一个字节。
+  - id: q_path
+    text: "画出网络路径图（本机 / 各路由器按跳数编号 / 远端服务器），并标注路由器所属组织。"
+    answer: {kind: fact, fact: traceroute_hops}
+  - id: q_checksum
+    text: "验证 IP 头校验和：把头部按 16 位相加，做 1s 补码求和，结果应为 0xffff，并标注每个字对应的字段。"
+    answer: {kind: fact, fact: checksum_packet}
+
+deliverables:
+  - {kind: drawing, title: "IP 包结构图", builder: packet_structure, stage: http_trace}
+  - {kind: figure, title: "Internet 路径图（含组织标注）", builder: path_diagram, stage: traceroute}
+  - {kind: figure, title: "IP 头校验和逐字求和过程", builder: checksum_table, stage: http_trace}
+  - {kind: questions, title: "IPv4 问题作答"}
+
+report:
+  sections: ["实验目的", "实验内容与实验步骤", "实验环境", "实验过程与分析", "实验结果总结", "附录"]
+  emphasis: >
+    用真实 IP 头字段逐一解释各字段含义；结合 TTL 与 tracert 结果讨论 Internet 路径；
+    完整展示校验和的 1s 补码求和过程并说明为何结果为 0xffff；
+    注意说明「协议卸载（protocol offloading）」导致 Wireshark 报校验和错误的假象。

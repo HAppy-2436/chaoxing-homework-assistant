@@ -1,0 +1,138 @@
+# -*- coding: utf-8 -*-
+# 实验 2：Ethernet（以太网帧）
+# 手册：计算机网络实验手册（含实验报告模板）.docx → "Ethernet"
+id: ethernet
+name: 以太网帧分析
+order: 2
+course: 计算机网络
+objective: 探索以太网帧的细节（教材 §4.3）
+textbook: "§4.3"
+source: "计算机网络实验手册（含实验报告模板）.docx#Ethernet"
+environment: local
+
+match:
+  strong: [以太网, ethernet, '802\.3', DIX, 链路层, 'mac\s*地址', 帧结构]
+  weak: [抓包, wireshark, icmp, ping, 广播, 组播, 帧]
+  weak_min: 1
+  exclude: [arp, 地址解析, udp, dns, tcp\s*连接, socket, 拥塞]
+  priority: 20
+
+requires:
+  - {tool: tshark, hint: "安装 Wireshark（安装时勾选 TShark）：https://www.wireshark.org/download.html"}
+  - {tool: ping, hint: "ping 是系统自带命令，通常无需安装"}
+
+targets:
+  - {key: remote_host, label: ping 的目标主机, default: www.bing.com}
+
+collect:
+  # 阶段 1：ping 触发 ICMP，抓以太网帧（手册 Step 1）
+  - id: ping_trace
+    caption: "ping 触发的 ICMP 帧（含以太网头）"
+    capture_filter: "icmp"
+    duration: 20
+    packet_limit: 300
+    trigger: {kind: command, cmd: "ping -n 6 {remote_host}"}
+  # 阶段 2：只等背景流量，抓广播/组播帧（手册 Step 5）
+  - id: multicast_trace
+    caption: "局域网广播/组播帧（等背景流量）"
+    capture_filter: "ether multicast"
+    duration: 35
+    packet_limit: 200
+    trigger: {kind: none}
+    optional: true
+
+evidence:
+  - id: frame_list
+    from: ping_trace
+    display_filter: ""
+    caption: "帧列表：可见源/目的 MAC 与 Type 字段"
+    proves: "以太网头在抓包中的位置与字段构成"
+  - id: eth_detail
+    from: ping_trace
+    display_filter: "icmp"
+    caption: "展开以太网头：目的/源 MAC + Type=0x0800"
+    proves: "Type 字段是解复用键，0x0800 表示 IP"
+  - id: broadcast
+    from: multicast_trace
+    display_filter: "eth.dst == ff:ff:ff:ff:ff:ff"
+    caption: "广播帧：目的地址全 1（ff:ff:ff:ff:ff:ff）"
+    proves: "以太网广播地址"
+  - id: llc_8023
+    from: multicast_trace
+    display_filter: "llc"
+    caption: "IEEE 802.3 帧（Type 字段变为 Length + LLC 头）"
+    proves: "DIX Ethernet 与 IEEE 802.3 的差异"
+
+facts:
+  - key: eth_type_ip
+    label: "Type 字段表示 IP 的值"
+    from: ping_trace
+    extract: {kind: field, field: eth.type, filter: "ip", pick: most_common}
+  - key: eth_header_len
+    label: "以太网头字节数（不含前导码）"
+    from: ping_trace
+    extract: {kind: static, value: 14}
+  - key: my_mac
+    label: "本机网卡 MAC（源地址）"
+    from: ping_trace
+    extract: {kind: field, field: eth.src, filter: "ip.ttl==128", pick: most_common}
+  - key: gateway_mac
+    label: "网关/对端 MAC（目的地址）"
+    from: ping_trace
+    extract: {kind: field, field: eth.dst, filter: "ip.ttl==128", pick: most_common}
+  - key: oui_vendors
+    label: "抓到的设备厂商（OUI 解析）"
+    from: ping_trace
+    extract: {kind: distinct, field: eth.src.oui_resolved, filter: "ip"}
+  - key: broadcast_addr
+    label: "广播以太网地址"
+    from: multicast_trace
+    extract: {kind: field, field: eth.dst, filter: "eth.dst==ff:ff:ff:ff:ff:ff",
+              pick: most_common}
+  - key: multicast_frames
+    label: "抓到的广播/组播帧数"
+    from: multicast_trace
+    extract: {kind: count, filter: "eth.dst[0] & 1"}
+
+questions:
+  - id: q_frame_structure
+    text: "画出 ping 报文的以太网帧结构图，标出以太网头各字段的位置与字节数（末尾用虚线框表示 4 字节校验和）。"
+    answer: {kind: fact, fact: eth_header_len}
+  - id: q_eth_scope
+    text: "帧里的另一个 MAC 地址（非本机）是谁的？为什么不是远端服务器的？"
+    answer:
+      kind: static
+      value: >-
+        是本地路由器/默认网关（无线时是 AP）的 MAC。以太网帧只在一个 LAN 内寻址，
+        无法直接寻址到远端服务器；跨网段由 IP 负责端到端，以太网只负责跳到下一跳。
+  - id: q_broadcast_addr
+    text: "Wireshark 显示的以太网广播地址是什么？"
+    answer: {kind: fact, fact: broadcast_addr}
+  - id: q_multicast_bit
+    text: "以太网地址的哪一位决定它是单播还是组播/广播？"
+    answer:
+      kind: static
+      value: >-
+        目的地址第一个字节的最低位（LSB，即 I/G 位）。该位为 0 表示单播，
+        为 1 表示组播；全 1（ff:ff:ff:ff:ff:ff）是广播，属于组播的特例。
+  - id: q_8023_diff
+    text: "IEEE 802.3 与 DIX Ethernet 的头部有何差异？接收方如何区分两者？上层如何确定？"
+    answer:
+      kind: static
+      value: >-
+        DIX Ethernet（Wireshark 称 Ethernet II）用 Type 字段标明上层协议；
+        IEEE 802.3 同一位置是 Length 字段，上层靠 LLC 头（DSAP/SSAP）确定。
+        接收方用该字段的值区分：值 ≥ 0x0600 视为 Type（DIX），≤ 1500 视为 Length（802.3）；
+        且 802.3 头与 LLC 头合计更长。
+
+deliverables:
+  - {kind: drawing, title: "以太网帧结构图", builder: eth_frame, stage: ping_trace}
+  - {kind: figure, title: "本机 / 路由器 / 远端服务器位置图", builder: topo, stage: ping_trace}
+  - {kind: questions, title: "以太网问题作答"}
+
+report:
+  sections: ["实验目的", "实验内容与实验步骤", "实验环境", "实验过程与分析", "实验结果总结", "附录"]
+  emphasis: >
+    用真实抓到的 MAC 地址与厂商（OUI）说明以太网寻址范围；
+    解释为何 Wireshark 里看不到前导码与校验和；对比 DIX Ethernet 与 IEEE 802.3；
+    用抓到的广播帧说明广播地址与 I/G 位。

@@ -1,0 +1,162 @@
+# -*- coding: utf-8 -*-
+# 实验 6：TCP（传输控制协议）
+# 手册：计算机网络实验手册（含实验报告模板）.docx → "TCP"
+id: tcp
+name: TCP 协议分析
+order: 6
+course: 计算机网络
+objective: 观察 TCP 的细节，含连接建立/拆除与数据传输（教材 §6.5）
+textbook: "§6.5"
+source: "计算机网络实验手册（含实验报告模板）.docx#TCP"
+environment: local
+
+match:
+  strong: [tcp, 传输控制协议, 三次握手, 拥塞控制, 滑动窗口, 流量控制]
+  weak: [抓包, wireshark, 下载, 连接, 窗口, 重传, ack]
+  weak_min: 1
+  exclude: [udp, dns, arp, 以太网帧, socket]
+  priority: 24
+
+requires:
+  - {tool: tshark, hint: "安装 Wireshark（安装时勾选 TShark）：https://www.wireshark.org/download.html"}
+
+targets:
+  - {key: remote_host, label: 远端服务器（用于过滤 tcp and host）, default: www.baidu.com}
+  - {key: remote_url, label: 下载的单个中等大小资源, default: "http://www.baidu.com/"}
+
+collect:
+  - id: tcp_trace
+    caption: "抓取一次完整 TCP 连接（握手 → 数据传输 → 挥手）"
+    capture_filter: "tcp and host {remote_host}"
+    duration: 30
+    packet_limit: 800
+    trigger: {kind: http, cmd: "curl -s -m 20 -o NUL --noproxy \"*\" {remote_url}"}
+    # 若抓不到（host 解析失败/无明文 80），回退到通用 80 端口
+    fallback_filter: "tcp port 80"
+
+evidence:
+  - id: tcp_list
+    from: tcp_trace
+    display_filter: "tcp"
+    caption: "TCP 包列表：可见 Seq/Ack 相对值与 Info 列的 [SYN]/[FIN] 标记"
+    proves: "TCP 连接全生命周期"
+  - id: tcp_detail
+    from: tcp_trace
+    display_filter: "tcp.len>0"
+    caption: "展开 TCP 头：源/目的端口、Seq、Ack、Header Length、Flags、Window、Checksum"
+    proves: "TCP 段的字段布局"
+  - id: handshake
+    from: tcp_trace
+    display_filter: "tcp.flags.syn==1 || tcp.flags.ack==1 && tcp.len==0 && tcp.seq==0"
+    caption: "三次握手：SYN → SYN/ACK → ACK"
+    proves: "连接建立过程与往返时延"
+  - id: options
+    from: tcp_trace
+    display_filter: "tcp.flags.syn==1"
+    caption: "SYN 上的 Options：MSS / Window Scale / SACK Permitted"
+    proves: "连接建立时的参数协商"
+  - id: teardown
+    from: tcp_trace
+    display_filter: "tcp.flags.fin==1 || tcp.flags.reset==1"
+    caption: "连接拆除：FIN/ACK 与 RST"
+    proves: "连接拆除过程"
+  - id: download_only
+    from: tcp_trace
+    display_filter: "tcp.srcport==80"
+    caption: "仅下载方向（服务器→本机）"
+    proves: "下载流量的构成"
+  - id: upload_only
+    from: tcp_trace
+    display_filter: "tcp.dstport==80"
+    caption: "仅上传方向（本机→服务器，主要是 ACK）"
+    proves: "上行为 ACK 细流"
+
+facts:
+  - key: handshake_seq
+    label: "三次握手的 Seq/Ack/时延序列"
+    from: tcp_trace
+    extract: {kind: computed, op: tcp_handshake}
+  - key: rtt_ms
+    label: "由 SYN/SYN-ACK 估算的往返时延(ms)"
+    from: tcp_trace
+    extract: {kind: computed, op: tcp_rtt}
+  - key: tcp_options
+    label: "SYN 上协商的 Options"
+    from: tcp_trace
+    extract: {kind: computed, op: tcp_options}
+  - key: teardown_seq
+    label: "拆除过程的 FIN/RST 序列"
+    from: tcp_trace
+    extract: {kind: computed, op: tcp_teardown}
+  - key: tcp_hdr_len
+    label: "TCP 头字节数"
+    from: tcp_trace
+    extract: {kind: field, field: tcp.hdr_len, filter: "tcp", pick: most_common}
+  - key: download_rate
+    label: "下载方向速率（帧/秒、bit/s）"
+    from: tcp_trace
+    extract: {kind: computed, op: tcp_download_rate}
+  - key: upload_rate
+    label: "上传方向速率（仅 ACK）"
+    from: tcp_trace
+    extract: {kind: computed, op: tcp_upload_rate}
+  - key: content_ratio
+    label: "下载中「内容」占比（TCP 载荷 / 总字节）"
+    from: tcp_trace
+    extract: {kind: computed, op: tcp_content_ratio}
+  - key: typical_segment
+    label: "典型下载段（帧长 / TCP 载荷长度 / 窗口）"
+    from: tcp_trace
+    extract: {kind: computed, op: tcp_typical_segment}
+  - key: ack_rule
+    label: "ACK 号规律"
+    from: tcp_trace
+    extract: {kind: computed, op: tcp_ack_rule}
+  - key: delayed_ack
+    label: "是否观察到延迟 ACK（约每两个数据段一个 ACK）"
+    from: tcp_trace
+    extract: {kind: computed, op: tcp_delayed_ack}
+  - key: window_value
+    label: "接收窗口典型值"
+    from: tcp_trace
+    extract: {kind: field, field: tcp.window_size_value, filter: "tcp.len>0", pick: most_common}
+
+questions:
+  - id: q_tcp_struct
+    text: "画出 TCP 段结构图，标出头各字段的位置与字节数（Flags 与 Options 不细分）。"
+    answer: {kind: fact, fact: tcp_hdr_len}
+  - id: q_handshake
+    text: "画出三次握手的时间序列图（含每段的 Seq/ACK 号、相对时间(ms)、以及由 SYN/SYN-ACK 估算的往返时延）。"
+    answer: {kind: fact, fact: handshake_seq}
+  - id: q_options
+    text: "SYN 包上携带了哪些 TCP Options？"
+    answer: {kind: fact, fact: tcp_options}
+  - id: q_teardown
+    text: "画出连接拆除过程（从第一个 FIN/RST 到连接结束），标出各段的 Seq/ACK。"
+    answer: {kind: fact, fact: teardown_seq}
+  - id: q_download_rate
+    text: "连接稳定运行时，下载方向的大致速率是多少（包/秒、bit/s）？"
+    answer: {kind: fact, fact: download_rate}
+  - id: q_content_ratio
+    text: "下载速率中「内容」占多少百分比？请写出计算过程。"
+    answer: {kind: fact, fact: content_ratio}
+  - id: q_upload_rate
+    text: "上传方向（ACK 包）的大致速率是多少（包/秒、bit/s）？"
+    answer: {kind: fact, fact: upload_rate}
+  - id: q_ack_number
+    text: "若最近从服务器收到的 TCP 段序号为 X，则下一个发出的 TCP 段携带的 ACK 号是多少？"
+    answer: {kind: fact, fact: ack_rule}
+
+deliverables:
+  - {kind: drawing, title: "TCP 段结构图", builder: tcp_segment, stage: tcp_trace}
+  - {kind: figure, title: "三次握手时间序列图", builder: tcp_timeline, stage: tcp_trace}
+  - {kind: figure, title: "连接拆除序列图", builder: tcp_teardown_diagram, stage: tcp_trace}
+  - {kind: figure, title: "下载/上传速率 IO 图", builder: io_graph, stage: tcp_trace}
+  - {kind: questions, title: "TCP 问题作答"}
+
+report:
+  sections: ["实验目的", "实验内容与实验步骤", "实验环境", "实验过程与分析", "实验结果总结", "附录"]
+  emphasis: >
+    结合真实 Seq/ACK 数值讲解三次握手与四次挥手；用协商到的 MSS/Window Scale/SACK 说明
+    Options 协商；用真实速率数据讨论「下载以内容为主、上传以 ACK 为主」的不对称；
+    解释延迟 ACK、窗口字段与流量控制；注意 trace 是在接收端采集的这一前提。

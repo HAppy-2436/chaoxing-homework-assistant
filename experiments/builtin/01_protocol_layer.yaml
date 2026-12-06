@@ -1,0 +1,137 @@
+# -*- coding: utf-8 -*-
+# 实验 1：Protocol Layer（协议分层）
+# 手册：计算机网络实验手册（含实验报告模板）.docx → "Protocol Layer"
+id: protocol_layer
+name: 协议层抓包分析
+order: 1
+course: 计算机网络
+objective: 学习协议与分层如何在数据包中体现（教材 §1.3/§1.4）
+textbook: "§1.3 / §1.4"
+source: "计算机网络实验手册（含实验报告模板）.docx#Protocol Layer"
+environment: both
+
+match:
+  strong: [协议层, protocol\s*layer, 分层, 协议栈, 封装]
+  weak: [抓包, wireshark, tcpdump, 数据包, http, 包]
+  weak_min: 1
+  exclude: [以太网帧, ethernet\s*frame, arp, dns, socket, 拥塞]
+  priority: 10
+
+requires:
+  - {tool: tshark, hint: "安装 Wireshark（安装时勾选 TShark）：https://www.wireshark.org/download.html"}
+
+targets:
+  - {key: remote_url, label: 抓包用的网页地址, default: "http://www.baidu.com"}
+  - {key: remote_host, label: 远端主机, default: www.baidu.com}
+
+collect:
+  - id: http_trace
+    caption: "抓取一次网页下载的 TCP/HTTP 流量"
+    capture_filter: "(tcp port 80) or (tcp port 443)"
+    duration: 22
+    packet_limit: 300
+    trigger: {kind: http, cmd: "curl -s -m 8 -o NUL --noproxy \"*\" {remote_url}"}
+  # 服务器实验（可选）：environment=both，但只有显式在服务器上跑时才执行。
+  # server_only 让本机模式的采集跳过它（否则会拿服务器脚本在本机 cmd 里跑，
+  # 产生一段无意义的报错文本）。
+  - id: server_proto
+    caption: "服务器端 tcpdump 真抓包"
+    server_only: true
+    command: |
+      export LC_ALL=C
+      echo "=== EXPERIMENT ENV ==="
+      uname -a
+      tcpdump --version 2>/dev/null | head -1
+      command -v tcpdump >/dev/null 2>&1 || { echo "ERROR: tcpdump not installed"; exit 1; }
+      OUT=/tmp/lab_proto_$$.pcap
+      echo "=== STEP 1: capture 'tcp port 80' (max 80 pkts / 20s) ==="
+      timeout 20 tcpdump -i any -s 0 -c 80 'tcp port 80' -w "$OUT" 2>/dev/null &
+      CAP=$!
+      sleep 2
+      echo "=== STEP 2: trigger HTTP traffic (wget http://www.baidu.com) ==="
+      (command -v wget >/dev/null 2>&1 && wget -q -O /dev/null --timeout=8 http://www.baidu.com) || \
+      (command -v curl >/dev/null 2>&1 && curl -s -m 8 -o /dev/null http://www.baidu.com) || \
+      echo "WARN: no wget/curl on server"
+      sleep 2
+      wait $CAP 2>/dev/null
+      echo "=== STEP 3: captured packet count ==="
+      tcpdump -r "$OUT" 2>/dev/null | wc -l
+      echo "=== STEP 4: first 25 packets (Ethernet / IP / TCP headers) ==="
+      tcpdump -e -n -v -r "$OUT" 2>/dev/null | head -75
+      echo "=== STEP 5: TCP handshake & flags (SYN / SYN-ACK / ACK / FIN) ==="
+      tcpdump -e -n -r "$OUT" 'tcp[tcpflags] & (tcp-syn|tcp-fin|tcp-rst) != 0' 2>/dev/null | head -15
+      echo "=== STEP 6: HTTP GET request packet (all layers + ASCII payload) ==="
+      tcpdump -e -n -v -A -r "$OUT" 'tcp[tcpflags] & tcp-push != 0' 2>/dev/null | head -80
+      echo "=== STEP 7: per-layer sizes of one HTTP packet (headers vs payload) ==="
+      tcpdump -e -n -v -r "$OUT" 'tcp[tcpflags] & tcp-push != 0' 2>/dev/null | head -20
+      echo "=== EXPERIMENT DONE ==="
+
+evidence:
+  - id: overview
+    from: http_trace
+    display_filter: ""
+    caption: "全部包列表：可见 Frame/Ethernet/IP/TCP/HTTP 各层"
+    proves: "分层结构在抓包中的呈现"
+  - id: handshake
+    from: http_trace
+    display_filter: "tcp.flags.syn==1"
+    caption: "TCP 三次握手（SYN / SYN-ACK）"
+    proves: "TCP 连接建立过程"
+  - id: http_get
+    from: http_trace
+    display_filter: "http.request"
+    caption: "HTTP GET 请求包（应用层）"
+    proves: "HTTP 位于 TCP 之上"
+
+facts:
+  - key: layer_sizes
+    label: "各层头部真实字节数"
+    from: http_trace
+    extract: {kind: computed, op: layer_sizes}
+  - key: frame_total
+    label: "抓到的帧总数"
+    from: http_trace
+    extract: {kind: count, filter: ""}
+  - key: http_payload_len
+    label: "HTTP 请求载荷字节数"
+    from: http_trace
+    extract: {kind: field, field: tcp.len, filter: "http.request", pick: first}
+  - key: overhead_pct
+    label: "下载方向协议开销占比"
+    from: http_trace
+    extract: {kind: computed, op: protocol_overhead}
+  - key: ip_proto_tcp
+    label: "IP 协议号中表示 TCP 的值"
+    from: http_trace
+    extract: {kind: field, field: ip.proto, filter: "tcp", pick: most_common}
+  - key: eth_type_ip
+    label: "以太网 Type 字段表示 IP 的值"
+    from: http_trace
+    extract: {kind: field, field: eth.type, filter: "ip", pick: most_common}
+
+questions:
+  - id: q_layer_sizes
+    text: "画出 HTTP GET 包的结构图，标出 TCP / IP / Ethernet 头部的位置与字节数。"
+    answer: {kind: fact, fact: layer_sizes}
+  - id: q_overhead
+    text: "估算下载方向的协议开销（下层头部字节占下载总字节的百分比），并说明这个开销是否显著。"
+    answer: {kind: fact, fact: overhead_pct}
+  - id: q_demux_eth
+    text: "以太网头的哪个字段是解复用键（指明上层是 IP）？该字段用什么值表示 IP？"
+    answer: {kind: static,
+             value: "以太网头的 Type 字段；值为 0x0800 表示上层是 IPv4。"}
+  - id: q_demux_ip
+    text: "IP 头的哪个字段是解复用键（指明上层是 TCP）？该字段用什么值表示 TCP？"
+    answer: {kind: fact, fact: ip_proto_tcp,
+             prefix: "IP 头的 Protocol 字段；值为 ",
+             suffix: " 表示上层是 TCP。"}
+
+deliverables:
+  - {kind: drawing, title: "HTTP GET 包结构图", builder: packet_structure, stage: http_trace}
+  - {kind: questions, title: "协议分层问题作答"}
+
+report:
+  sections: ["实验目的", "实验内容与实验步骤", "实验环境", "实验过程与分析", "实验结果总结", "附录"]
+  emphasis: >
+    结合真实抓包逐层说明封装关系（Frame → Ethernet → IP → TCP → HTTP）；
+    用抓到的真实字节数讨论协议开销；解释解复用键（Ethernet Type=0x0800、IP Protocol=6）。

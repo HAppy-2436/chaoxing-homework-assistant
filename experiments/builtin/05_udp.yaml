@@ -1,0 +1,120 @@
+# -*- coding: utf-8 -*-
+# 实验 5：UDP（用户数据报协议）
+# 手册：计算机网络实验手册（含实验报告模板）.docx → "UDP"
+id: udp
+name: UDP 协议分析
+order: 5
+course: 计算机网络
+objective: 观察 UDP 的细节（教材 §6.4）
+textbook: "§6.4"
+source: "计算机网络实验手册（含实验报告模板）.docx#UDP"
+environment: local
+
+match:
+  strong: [udp, 用户数据报, dns\s*协议, 数据报协议]
+  weak: [抓包, wireshark, dns, ntp, dhcp, 端口, 组播]
+  weak_min: 1
+  exclude: [tcp\s*连接, 三次握手, 拥塞, socket, arp]
+  priority: 22
+
+requires:
+  - {tool: tshark, hint: "安装 Wireshark（安装时勾选 TShark）：https://www.wireshark.org/download.html"}
+
+targets:
+  - {key: resolve_host, label: 触发 DNS(UDP) 的域名, default: www.qq.com}
+  - {key: resolve_host2, label: 第二个域名（产生更多 UDP）, default: www.163.com}
+
+collect:
+  - id: udp_trace
+    caption: "抓取 UDP 流量（DNS 解析触发 + 背景协议）"
+    capture_filter: "udp"
+    duration: 30
+    packet_limit: 400
+    trigger: {kind: command,
+              cmd: "nslookup {resolve_host} & nslookup {resolve_host2}"}
+
+evidence:
+  - id: udp_list
+    from: udp_trace
+    display_filter: "udp"
+    caption: "UDP 包列表：Protocol 列常显示上层应用协议（DNS/NTP/…）而非 UDP"
+    proves: "Wireshark 显示的是承载在 UDP 之上的应用协议"
+  - id: udp_detail
+    from: udp_trace
+    display_filter: "udp"
+    caption: "展开 UDP 头：Source Port / Destination Port / Length / Checksum"
+    proves: "UDP 头的 4 个字段"
+  - id: dns_packets
+    from: udp_trace
+    display_filter: "dns"
+    caption: "DNS 查询与应答（UDP 承载的典型应用）"
+    proves: "UDP 的实际用途"
+
+facts:
+  - key: udp_header_len
+    label: "UDP 头字节数"
+    from: udp_trace
+    extract: {kind: computed, op: udp_header_len}
+  - key: udp_checksum_bits
+    label: "UDP 校验和位数"
+    from: udp_trace
+    extract: {kind: static, value: 16}
+  - key: udp_len_field
+    label: "Length 字段含义（含什么）"
+    from: udp_trace
+    extract: {kind: static, value: "UDP 头 + UDP 载荷（不含下层 IP/以太网头）"}
+  - key: ip_proto_udp
+    label: "IP 协议号表示 UDP 的值"
+    from: udp_trace
+    extract: {kind: field, field: ip.proto, filter: "udp", pick: most_common}
+  - key: udp_sample
+    label: "典型 UDP 报文样本（端口/长度）"
+    from: udp_trace
+    extract: {kind: computed, op: udp_samples}
+  - key: udp_typical_size
+    label: "UDP 报文典型大小（字节）"
+    from: udp_trace
+    extract: {kind: field, field: udp.length, filter: "udp", pick: most_common}
+  - key: non_local_dst
+    label: "非本机为目的的 UDP 目的地址（广播/组播）"
+    from: udp_trace
+    extract: {kind: computed, op: non_local_udp_dst}
+  - key: udp_app_protocols
+    label: "抓到的 UDP 应用协议种类"
+    from: udp_trace
+    extract: {kind: distinct, field: _ws.col.Protocol, filter: "udp"}
+
+questions:
+  - id: q_udp_struct
+    text: "画出 UDP 报文结构图，标出 IP 头 / UDP 头 / UDP 载荷的位置，以及 UDP 头各字段的位置与字节数。"
+    answer: {kind: fact, fact: udp_header_len}
+  - id: q_len_includes
+    text: "UDP 的 Length 字段包含什么？（仅载荷 / 载荷+UDP头 / 载荷+UDP头+下层头）"
+    answer: {kind: fact, fact: udp_len_field}
+  - id: q_checksum_bits
+    text: "UDP 校验和有多少位？"
+    answer: {kind: fact, fact: udp_checksum_bits,
+             prefix: "", suffix: " 位（2 字节）。"}
+  - id: q_header_bytes
+    text: "整个 UDP 头有多少字节？"
+    answer: {kind: fact, fact: udp_header_len, prefix: "", suffix: " 字节。"}
+  - id: q_ip_proto_udp
+    text: "IP 头的 Protocol 字段用什么值表示上层是 UDP？"
+    answer: {kind: fact, fact: ip_proto_udp, prefix: "Protocol = ", suffix: "（17 表示 UDP）。"}
+  - id: q_non_local
+    text: "当你的计算机既不是源也不是目的 IP 时，这些 UDP 报文的目的 IP 地址是什么？"
+    answer: {kind: fact, fact: non_local_dst}
+  - id: q_typical_size
+    text: "你抓到的 UDP 报文典型大小是多少？"
+    answer: {kind: fact, fact: udp_typical_size}
+
+deliverables:
+  - {kind: drawing, title: "UDP 报文结构图", builder: packet_structure, stage: udp_trace}
+  - {kind: questions, title: "UDP 问题作答"}
+
+report:
+  sections: ["实验目的", "实验内容与实验步骤", "实验环境", "实验过程与分析", "实验结果总结", "附录"]
+  emphasis: >
+    强调 UDP 头只有 4 个字段（源端口/目的端口/长度/校验和）共 8 字节，体现「短小」的设计取舍；
+    用抓到的 DNS 报文说明 UDP 的实际用途（无连接、低开销）；
+    讨论广播/组播地址（DHCP、mDNS、SSDP）与「协议卸载」导致校验和为 0 的现象。

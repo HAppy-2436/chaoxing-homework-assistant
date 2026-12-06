@@ -1,0 +1,37 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# ---- 本地运行数据（绝不入库）----
+data/
+logs/
+outputs/
+_legacy/
+tests/_tmp_*/
+*.log
+*.tmp
+*.bak
+
+# ---- 本地配置与凭据（含账号/密码/API Key 明文）----
+config.yaml
+config/config.yaml
+config.backup.*.yaml
+config.rejected.*.yaml
+.env
+.env.*
+
+# ---- 本地报告模板（老师/个人文件，自行保存）----
+config/templates/*.doc
+config/templates/*.docx
+
+# ---- 系统/编辑器 ----
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/

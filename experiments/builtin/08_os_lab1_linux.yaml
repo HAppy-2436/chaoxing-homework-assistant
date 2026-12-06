@@ -1,0 +1,265 @@
+# -*- coding: utf-8 -*-
+# 实验 8：操作系统实践 Lab1 —— 基础 Linux 使用
+# 手册：data/course_files/lab1-intro-linux.pdf（实验指导书第 4 页明确：如用 WSL 可忽略建虚拟机）
+#
+# 与网络实验的区别：不抓包、不需要 tshark；在 WSL(Ubuntu) 里真跑命令，
+# 并用**真窗口截图**（不是把文本渲染成"像终端"的图）作为作业要求的截图证据。
+id: os_lab1_linux
+name: 基础 Linux 使用（Ubuntu / WSL）
+order: 8
+course: 操作系统实践
+objective: >-
+  掌握 Ubuntu(Linux) 环境的搭建与使用、SSH 远程登录与公钥免密配置、
+  VS Code Remote-SSH 远程开发，以及用 gcc 编译运行 C 程序。
+textbook: "OS Lab 1"
+source: "lab1-intro-linux.pdf#Lab1 基础Linux使用"
+environment: linux
+
+# ---- 匹配：操作系统实践专属，明确排除网络实验 ----
+match:
+  strong:
+    - 操作系统实践
+    - 基础\s*linux\s*使用
+    - os\s*lab\s*1
+    - lab\s*1\s*.*linux
+    - linux\s*基本使用
+  weak: [linux, ubuntu, ssh, wsl, 虚拟机, gcc, 编译, 终端]
+  weak_min: 2
+  exclude:
+    - pintos
+    - 线程管理
+    - 系统调用
+    - 抓包
+    - wireshark
+    - tshark
+    - ethernet
+    - 以太网
+    - arp
+    - tcp
+    - udp
+    - socket
+  priority: 30
+
+requires:
+  - {tool: wsl, hint: "Windows 需已安装并初始化 WSL（管理员 PowerShell 执行 wsl --install）"}
+  - {tool: ssh, hint: "Windows 自带 OpenSSH 客户端（设置 → 应用 → 可选功能）"}
+
+targets:
+  - {key: distro, label: WSL 发行版, default: Ubuntu}
+  - {key: user, label: Linux 用户名（与真实姓名对应）, default: liyitong}
+  - {key: workdir, label: 工作目录, default: /home/user/oslab}
+  - {key: ssh_alias, label: 主机别名（~/.ssh/config）, default: oslab}
+
+collect:
+  # ---- 自动修复：WSL 空闲会自动关机，sshd 随之消失（实测踩过 Connection refused）----
+  - id: ensure_sshd
+    kind: command
+    interpreter: powershell
+    optional: true
+    caption: "唤醒 WSL 并确保 sshd 在监听"
+    duration: 120
+    command: >-
+      wsl.exe -d {distro} -u root -- bash -lc 'systemctl start ssh 2>/dev/null;
+      sleep 1; ss -tln | grep -q ":22" && echo SSHD_READY || echo SSHD_MISSING'
+
+  # ---- 作业1.3 的前置：写源码 + 编译 + 运行（真实输出供事实提取）----
+  - id: hello_build
+    kind: command
+    interpreter: wsl
+    distro: "{distro}"
+    user: "{user}"
+    caption: "在 Ubuntu 中编写 hello.c、编译并运行"
+    duration: 180
+    command: |
+      set -e
+      mkdir -p {workdir}
+      cd {workdir}
+      cat > hello.c <<'EOF'
+      #include <stdio.h>
+
+      int main(void) {
+          printf("Hello, World!\n");
+          printf("OS Lab 1 - compiled and run inside Ubuntu on WSL2\n");
+          return 0;
+      }
+      EOF
+      echo "=== FILE ==="; ls -l hello.c
+      echo "=== COMPILE ==="; gcc hello.c -o hello && echo COMPILE_OK
+      echo "=== RUN ==="; ./hello
+      echo "=== GCC ==="; gcc --version | head -1
+
+  # ---- 环境信息（系统版本/内核/身份/地址）----
+  - id: env_info
+    kind: command
+    interpreter: wsl
+    distro: "{distro}"
+    user: "{user}"
+    caption: "登录环境信息：系统版本、内核、身份、地址"
+    duration: 90
+    command: |
+      echo "=== OS ==="; cat /etc/os-release | head -2
+      echo "=== KERNEL ==="; uname -r
+      echo "=== WHOAMI ==="; whoami
+      echo "=== HOSTNAME ==="; hostname
+      echo "=== IP ==="; ip -4 addr show eth0 | grep inet
+      echo "=== UPTIME ==="; uptime
+
+  # ---- 作业1.1 的文字证据：从主机端 ssh 登录（BatchMode = 禁止密码，验证真的是免密）----
+  - id: ssh_check
+    kind: command
+    interpreter: powershell
+    caption: "从 Windows 主机 ssh 登录 Ubuntu（BatchMode 验证免密）"
+    duration: 90
+    command: >-
+      ssh -o BatchMode=yes -o ConnectTimeout=10 {user}@localhost
+      'echo SSH_OK; whoami; hostname; ip -4 addr show eth0 | grep inet'
+
+  # ---- 三张作业截图：启动真实窗口 → 等标题命中 → 只截该窗口本体 ----
+  - id: shot_ssh
+    kind: shot
+    caption: "作业1.1 从主机端 ssh 登录 Ubuntu 的终端截图"
+    shot_wait: 35
+    # ssh -tt 登录后远端 bash 会改写窗口标题，所以按"新增窗口"认，不按标题认
+    shot_by: new
+    shot_title: ["OSLAB_SSH"]
+    shot_settle: 12
+    shot_stdin: |
+      whoami
+      hostname
+      ip -4 addr show eth0 | grep inet
+    shot_argv:
+      - powershell
+      - -NoLogo
+      - -NoExit
+      - -Command
+      - "$Host.UI.RawUI.WindowTitle='OSLAB_SSH'; cmd /c 'ssh -tt -o StrictHostKeyChecking=accept-new {user}@localhost < {stdin_file}'"
+
+  - id: shot_hello
+    kind: shot
+    caption: "作业1.3 编译并运行 hello world 的终端截图"
+    shot_wait: 35
+    shot_by: new
+    shot_title: ["OSLAB_HELLO"]
+    shot_settle: 12
+    shot_stdin: |
+      cd {workdir}
+      ls
+      gcc hello.c -o hello
+      ./hello
+    shot_argv:
+      - powershell
+      - -NoLogo
+      - -NoExit
+      - -Command
+      - "$Host.UI.RawUI.WindowTitle='OSLAB_HELLO'; cmd /c 'ssh -tt -o StrictHostKeyChecking=accept-new {user}@localhost < {stdin_file}'"
+
+  - id: shot_vscode
+    kind: shot
+    caption: "作业1.2 VS Code 通过 Remote-SSH 连接远端的截图"
+    shot_wait: 120
+    # VS Code 窗口标题稳定含 "Visual Studio Code"，按标题认最准
+    # （曾用 {ssh_alias}=oslab 做匹配词，结果命中了残留终端窗口 "…~/oslab"）
+    shot_by: title
+    shot_title: ["Visual Studio Code"]
+    shot_settle: 15
+    shot_argv:
+      - cmd
+      - /c
+      - '"%LOCALAPPDATA%\Programs\Microsoft VS Code\bin\code.cmd" --remote ssh-remote+{ssh_alias} --disable-workspace-trust /home/{user}/oslab'
+
+evidence:
+  - id: ev_ssh
+    from: shot_ssh
+    kind: window
+    caption: "图1 从 Windows 主机成功 ssh 登录 Ubuntu 虚拟机（作业1.1）"
+    proves: "主机端 ssh 客户端与虚拟机 sshd 建立连接并完成认证"
+  - id: ev_hello
+    from: shot_hello
+    kind: window
+    caption: "图3 在 Ubuntu 中编译并运行 hello world（作业1.3）"
+    proves: "gcc 编译链路可用，程序在 Linux 中真实运行"
+  - id: ev_vscode
+    from: shot_vscode
+    kind: window
+    caption: "图2 VS Code 通过 Remote-SSH 免密连接远端（作业1.2）"
+    proves: "VS Code 的编辑器/资源管理器/终端均工作在远端"
+
+facts:
+  - key: os_name
+    label: "Ubuntu 版本"
+    from: env_info
+    extract: {kind: computed, op: text_regex, pattern: 'PRETTY_NAME="([^"]+)"'}
+  - key: kernel
+    label: "内核版本"
+    from: env_info
+    extract: {kind: computed, op: text_regex, pattern: '=== KERNEL ===\s*\n(.+)'}
+  - key: login_user
+    label: "远端登录用户"
+    from: env_info
+    extract: {kind: computed, op: text_regex, pattern: '=== WHOAMI ===\s*\n(.+)'}
+  - key: linux_hostname
+    label: "虚拟机主机名"
+    from: env_info
+    extract: {kind: computed, op: text_regex, pattern: '=== HOSTNAME ===\s*\n(.+)'}
+  - key: linux_ip
+    label: "虚拟机 IP 地址"
+    from: env_info
+    extract: {kind: computed, op: text_regex, pattern: 'inet\s+(\d{1,3}(?:\.\d{1,3}){3})'}
+  - key: gcc_version
+    label: "gcc 版本"
+    from: hello_build
+    extract: {kind: computed, op: text_regex, pattern: '(gcc \(Ubuntu[^\n]*)'}
+  - key: hello_output
+    label: "程序运行输出"
+    from: hello_build
+    extract: {kind: computed, op: text_regex, pattern: '(Hello, World!)'}
+  - key: compile_ok
+    label: "编译是否成功"
+    from: hello_build
+    extract: {kind: computed, op: text_regex, pattern: '(COMPILE_OK)'}
+  - key: ssh_ok
+    label: "ssh 登录结果"
+    from: ssh_check
+    extract: {kind: computed, op: text_regex, pattern: '(SSH_OK)'}
+  - key: ssh_remote_user
+    label: "ssh 登录后的远端身份"
+    from: ssh_check
+    extract: {kind: computed, op: text_regex, pattern: 'SSH_OK\s*\n\s*(\S+)'}
+  - key: sshd_ready
+    label: "sshd 监听状态"
+    from: ensure_sshd
+    extract: {kind: computed, op: text_regex, pattern: '(SSHD_READY|SSHD_MISSING)'}
+
+questions:
+  - id: q_ssh
+    text: "作业1.1：从主机端 ssh 登录 Ubuntu 虚拟机后，远端身份与主机有何不同？如何证明登录成功？"
+    answer: {kind: fact, fact: ssh_ok,
+             prefix: "本次登录结果为 ", suffix: "，登录后 whoami 返回远端用户（见实测数据）。"}
+  - id: q_key
+    text: "作业1.2：ssh key 免密登录的原理是什么？~/.ssh/config 起了什么作用？"
+    answer:
+      kind: static
+      value: >-
+        SSH 采用非对称密钥认证：主机端保存私钥（~/.ssh/id_ed25519），远端
+        ~/.ssh/authorized_keys 中登记对应公钥；认证时远端用公钥验证主机对
+        随机挑战的签名，私钥不出本机，因此无需传输口令。~/.ssh/config 把主机名、
+        端口、用户名与私钥文件固化为一个别名（如 oslab），命令行与 VS Code
+        都只需引用别名，参数统一且不易出错。
+  - id: q_hello
+    text: "作业1.3：在 Ubuntu 下编译并运行 C 程序的完整命令是什么？程序输出什么？"
+    answer: {kind: fact, fact: hello_output,
+             prefix: "用 gcc hello.c -o hello 编译、./hello 运行，程序输出 ",
+             suffix: "。（gcc 版本见实测数据）"}
+
+deliverables:
+  - {kind: screenshot, title: "作业1.1 成功 ssh 的截图"}
+  - {kind: screenshot, title: "作业1.2 VS Code 连接虚拟机的截图"}
+  - {kind: screenshot, title: "作业1.3 运行 hello world 的截图"}
+
+report:
+  sections: ["实验目的", "实验内容与实验步骤", "实验环境", "实验过程与分析", "实验结果总结", "附录"]
+  emphasis: >-
+    按实验指导书的三项作业（1.1 ssh / 1.2 VS Code 远程连接 / 1.3 编译运行）分别叙述；
+    环境部分写明 WSL2 发行版、内核、用户名与 IP（用实测数据，不得编造）；
+    重点解释 ssh 公钥免密认证原理与 ~/.ssh/config 的作用；
+    如实记录遇到的问题（如 WSL 空闲自动关机导致 sshd 消失）与排查方法。
