@@ -28,7 +28,7 @@
 | 提醒 | 截止前多次 Windows 通知、新任务提醒、免打扰时段 |
 | 状态监视 | 提交后递进确认、临期跟随、周期全量刷新 |
 | 截止前自动提交 | **可选、默认示例关闭**：只对未开始的在线题，在截止前限时自动完成并提交；开工前复核平台状态、数据新鲜度、LLM 可用性，失败按条件重试 |
-| 工程 | PySide6 桌面端；后端可无 Qt 运行；29 个插件、扩展点注册；105 个离线测试 |
+| 工程 | PySide6 桌面端；后端可无 Qt 运行；29 个插件、扩展点注册；106 个离线测试 |
 
 ## 环境
 
@@ -45,22 +45,23 @@ python -m playwright install chromium
 
 或双击 `安装依赖.bat`。
 
-## 配置
+## 首次启动
 
-1. 复制示例配置：
+仓库**不包含** `config.yaml`、`data/`、浏览器登录态或任何个人数据。
+第一次运行（没有 `config.yaml`）时：
 
-   ```bat
-   copy config.example.yaml config.yaml
-   ```
+1. 程序自动从 `config.example.yaml` 复制一份 `config.yaml`；
+2. 弹出一个四页向导，依次配置：
+   - 使用须知（提交风险 / 不可逆操作）；
+   - 超星账号、登录方式、是否保存登录态；
+   - 大模型接口地址、API Key、模型名；
+   - 是否启动后自动扫描、是否启用截止前自动提交。
+3. 完成后自动登录并扫描；也可以点「稍后配置」，之后从右下角齿轮 →
+   **「首次使用引导…」** 重新打开。
 
-2. 至少填写：
-   - `account.username` / `account.password`：超星账号；
-   - `llm.base_url` / `llm.api_key` / `llm.model`：OpenAI 兼容接口。
-
-   更安全的做法：`llm.api_key` 留空，把密钥放进环境变量
-   （例如 `DEEPSEEK_API_KEY`），并在 `llm.fallback[].api_key_env` 里声明变量名。
-
-3. `config.yaml` 已被 `.gitignore` 忽略，**不要提交**。
+账号和 API Key 只写入本机 `config.yaml`，该文件已被 `.gitignore` 忽略。
+更安全的做法：`llm.api_key` 留空，把密钥放进环境变量
+（例如 `DEEPSEEK_API_KEY`），并在 `llm.fallback[].api_key_env` 里声明变量名。
 
 ## 运行
 
@@ -74,8 +75,7 @@ python -m playwright install chromium
 python main.py
 ```
 
-首次启动会尝试自动登录并扫描。主界面是任务列表；选中任务后按
-**「下一步 ▶」**（或双击，按设置）执行当前阶段。
+主界面是任务列表；选中任务后按 **「下一步 ▶」**（或双击，按设置）执行当前阶段。
 
 ### 报告类任务
 
@@ -117,7 +117,7 @@ python tools\run_all_tests.py
 python tools\run_all_tests.py --only report
 ```
 
-105 个独立测试文件，覆盖 UI 契约、后端 API、作答/回填/提交、报告链路、
+106 个独立测试文件，覆盖 UI 契约、后端 API、作答/回填/提交、报告链路、
 临期自动提交、数据安全与崩溃观测。
 
 ## 目录结构

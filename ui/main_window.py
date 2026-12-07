@@ -396,6 +396,7 @@ class MainWindow(MaterialsMixin, ExperimentsMixin, SolvingMixin, ScopesMixin,
             _a.setProperty("_enabler", _enabler)
 
         _flat = (
+            ("首次使用引导…", "cmd:_on_first_run_guide", "", _always),
             ("扫描作业（自动登录 + 识别形式）", "cmd:_on_scan", "F5", _always),
             ("刷新列表（本地缓存，不联网）", "cmd:_reload_from_db", "Ctrl+R", _always),
             ("重新识别全部作业形式…", "cmd:_m_classify_all", "", _always),
@@ -1822,6 +1823,23 @@ class MainWindow(MaterialsMixin, ExperimentsMixin, SolvingMixin, ScopesMixin,
 
     def _on_browser_visible_state(self, visible: bool):
         """后台切了浏览器可见性 → 同步齿轮菜单勾选态（blockSignals 防回环触发切换）。"""
+
+    def _on_first_run_guide(self):
+        """齿轮 →「首次使用引导…」：随时重看/补配置。"""
+        self.maybe_show_onboarding(force=True)
+
+    def maybe_show_onboarding(self, force: bool = False) -> bool:
+        """首次启动时弹引导；返回是否真的弹过（供启动流程决定是否自动扫描）。"""
+        try:
+            from ui.onboarding import FirstRunWizard, needs_onboarding
+            if not force and not needs_onboarding(self.api):
+                return False
+            dlg = FirstRunWizard(self.api, self, win=self)
+            dlg.exec()
+            return True
+        except Exception as e:
+            self._append_log("首次引导打开失败: " + str(e)[:160])
+            return False
 
     def _on_settings(self, tab: str = ""):
         """打开设置。`tab` 可指定直接落在哪一页（供右键菜单的「…设置」入口用）。

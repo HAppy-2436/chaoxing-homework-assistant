@@ -19,6 +19,7 @@
 from __future__ import annotations
 import ctypes
 import os
+import shutil
 import sys
 import signal
 import traceback
@@ -117,6 +118,23 @@ def _activate_existing() -> bool:
         return False
 
 
+def _ensure_config_file() -> bool:
+    """首次运行：没有 config.yaml 时从 example 复制一份（不含真实凭据）。
+
+    公开仓库不附带 config.yaml；不复制的话 AppConfig 只有内存默认值，
+    首次向导保存后会得到一份缺段落的残缺配置。
+    """
+    dst = os.path.join(BASE_DIR, "config.yaml")
+    src = os.path.join(BASE_DIR, "config.example.yaml")
+    try:
+        if os.path.exists(dst) or not os.path.exists(src):
+            return False
+        shutil.copy2(src, dst)
+        return True
+    except Exception:
+        return False
+
+
 def main():
     autostart = "--autostart" in sys.argv   # 开机自启：静默常驻托盘
     selfcheck = "--selfcheck" in sys.argv   # 启动自检：构建完即退出（测试用）
@@ -130,6 +148,10 @@ def main():
         if not autostart:   # 自启撞上已运行实例 → 完全静默，不打扰
             _activate_existing()
         return
+
+    created_config = False
+    if not selfcheck and not os.environ.get("DSH_TEST_MODE"):
+        created_config = _ensure_config_file()
 
     app = QApplication(sys.argv)
     app.setApplicationName("超星作业自动化")
@@ -146,6 +168,8 @@ def main():
     win = MainWindow(api)
     tray = Tray(win, api)
     win.tray = tray
+    if created_config:
+        win.log_msg("首次运行：已从 config.example.yaml 创建 config.yaml")
 
     # 第二实例"叫窗口"信号：装上监听器（托盘里藏着也能被叫到最前）
     global _ACTIVATE_FILTER
@@ -189,8 +213,18 @@ def main():
     else:
         win.show()
         win.log_msg("程序已启动，可最小化到托盘常驻运行")
+    def _boot():
+        """先看首次引导；用户完成/跳过后再走自动登录扫描。"""
+        if not autostart:
+            try:
+                if win.maybe_show_onboarding():
+                    return
+            except Exception as e:
+                win.log_msg("首次引导打开失败（跳过）: %s" % str(e)[:120])
+        win._auto_start()
+
     try:
-        QTimer.singleShot(1500, win._auto_start)   # 启动后自动登录+扫描
+        QTimer.singleShot(1500, _boot)   # 启动后：引导 → 自动登录+扫描
     except Exception:
         pass
     sys.exit(app.exec())

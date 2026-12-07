@@ -154,6 +154,7 @@ rescue:
 ui:
   double_click: detail
   tray_hint_done: true
+  onboarding_done: false   # 首次启动显示配置向导
 extractor:
   max_bytes: 8388608
   max_pages: 40
