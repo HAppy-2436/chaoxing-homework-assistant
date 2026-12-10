@@ -1307,20 +1307,84 @@ class MainWindow(MaterialsMixin, ExperimentsMixin, SolvingMixin, ScopesMixin,
             self._refresh_login_state()   # 登录后按真实检测更新标签
         self.api.login(on_done=done)
 
-    def _on_scan(self):
-        self._append_log("开始扫描作业/考试…")
-        self.api.scan(on_done=self._scan_done)
-
     def _scan_done(self, ok, result):
+        """扫描结束。
+
+        开机自启动常常赶在网络/登录就绪之前：扫描会“成功”返回 0 条。
+        这时**不能用空列表覆盖本地缓存**，否则用户看到的就是“数据没了”；
+        改为保留本地任务，按 60s/120s/300s 自动重试，并给托盘提示。
+        """
+        auto = bool(getattr(self, "_scan_auto", False))
+        self._scan_auto = False
         if ok:
+            cached = list(getattr(self, "_tasks", []) or [])
+            if auto and not result and cached:
+                why = ("启动扫描返回 0 条（可能网络/登录还没就绪），"
+                       "已保留本地 %d 条" % len(cached))
+                self._append_log(why)
+                try:
+                    if self.tray is not None:
+                        self.tray.show_message("扫描暂未就绪", why + "；稍后自动重试")
+                except Exception:
+                    pass
+                self._schedule_scan_retry(why)
+                return
+            self._scan_retry_count = 0
+            self._cancel_scan_retry()
             self.bus.tasks_ready.emit(result)
             self._refresh_login_state()   # P0-10：真实检测登录态，不盲目宣称已登录
             self._append_log(f"扫描完成，共 {len(result)} 个任务")
             # 扫描完顺手识别作业形式（用户要求"自动打开网页识别"）
             self._auto_classify_after_scan()
         else:
+            if auto and self._schedule_scan_retry("启动扫描失败：%s" % str(result)[:80]):
+                return
             self._append_log(f"扫描失败: {result}")
             self._offer_scan_retry(str(result))
+
+    def _cancel_scan_retry(self):
+        t = getattr(self, "_scan_retry_timer", None)
+        if t is not None:
+            try:
+                t.stop()
+                t.deleteLater()
+            except Exception:
+                pass
+        self._scan_retry_timer = None
+
+    def _schedule_scan_retry(self, why: str = "") -> bool:
+        """启动扫描空/失败时自动重试；返回是否已安排下一轮。"""
+        self._cancel_scan_retry()
+        try:
+            n = int(getattr(self, "_scan_retry_count", 0) or 0)
+        except Exception:
+            n = 0
+        delays = (60, 120, 300)
+        if n >= len(delays):
+            self._append_log("启动扫描连续 %d 次未拿到任务，停止自动重试；请检查登录/网络后按 F5" % n)
+            self.show_banner(
+                "启动扫描连续失败，可能是网络/登录未就绪。点这里重试。",
+                level="danger", action_label="重试扫描",
+                action_cb=self._on_scan, autohide_ms=0, key="scan_empty")
+            return True
+        delay = delays[n]
+        self._scan_retry_count = n + 1
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda: self._auto_flow(force=True))
+        self._scan_retry_timer = timer
+        timer.start(delay * 1000)
+        msg = ("%s；%d 秒后自动重试（%d/%d）"
+               % (why or "扫描暂未就绪", delay, n + 1, len(delays)))
+        self._append_log(msg)
+        return True
+
+    def _on_scan(self):
+        self._scan_auto = False
+        self._scan_retry_count = 0
+        self._cancel_scan_retry()
+        self._append_log("开始扫描作业/考试…")
+        self.api.scan(on_done=self._scan_done)
 
     def _offer_scan_retry(self, why: str = ""):
         """扫描失败 → 可点的重试入口（横幅常驻 + 首次弹窗）。"""
@@ -1434,6 +1498,7 @@ class MainWindow(MaterialsMixin, ExperimentsMixin, SolvingMixin, ScopesMixin,
         # 不再写 lbl_stat（那是统计位）：扫描一开始，列头那行就会显示
         # 「扫描作业 · N/M 门课 · 已运行 X 秒」，过程态只有一个显示点。
         self._append_log("自动登录 + 扫描作业/考试…")
+        self._scan_auto = True
         self.api.scan(on_done=self._scan_done)
 
 

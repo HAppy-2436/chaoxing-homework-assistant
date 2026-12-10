@@ -39,7 +39,7 @@ if sys.stderr is None:
     except Exception:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 from PySide6.QtCore import QTimer, QAbstractNativeEventFilter
 from PySide6.QtGui import QFont
 
@@ -202,7 +202,7 @@ def main():
     signal.signal(signal.SIGINT, _sig)
     signal.signal(signal.SIGTERM, _sig)
 
-    if autostart:
+    if autostart and QSystemTrayIcon.isSystemTrayAvailable():
         # 开机自启：不弹主窗口，仅托盘常驻（点托盘图标打开）
         win.hide()
         win.log_msg("已随开机自启动，程序常驻托盘（点托盘图标打开主界面）")
@@ -211,8 +211,12 @@ def main():
         except Exception:
             pass
     else:
+        # 普通启动，或开机时系统托盘尚未就绪：显示主窗口，避免“进程在但没有入口”
         win.show()
-        win.log_msg("程序已启动，可最小化到托盘常驻运行")
+        if autostart:
+            win.log_msg("系统托盘暂不可用，已直接显示主窗口")
+        else:
+            win.log_msg("程序已启动，可最小化到托盘常驻运行")
     def _boot():
         """先看首次引导；用户完成/跳过后再走自动登录扫描。"""
         if not autostart:

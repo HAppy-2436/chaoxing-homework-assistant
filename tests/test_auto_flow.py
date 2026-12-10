@@ -231,6 +231,17 @@ def main():
         check("有未读 → 菜单项带数字角标", "(1)" in _na.text(), _na.text())
         check("状态栏不再有常显通知按钮", not hasattr(win, "btn_notify_center"))
 
+        print("== H. 启动扫描返回 0 条：保留缓存 + 自动重试 ==")
+        win._tasks = [t1]
+        win._scan_auto = True
+        win._scan_retry_count = 0
+        win._scan_done(True, [])
+        check("不让空结果覆盖本地任务", win._tasks == [t1], win._tasks)
+        check("已安排自动重试", win._scan_retry_count == 1
+              and getattr(win, "_scan_retry_timer", None) is not None,
+              (win._scan_retry_count, getattr(win, "_scan_retry_timer", None)))
+        win._cancel_scan_retry()
+
     finally:
         try:
             ctrl.shutdown()
